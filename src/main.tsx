@@ -4,6 +4,14 @@ import { ConfigProvider } from 'antd';
 import { QueryClientProvider } from '@tanstack/react-query';
 import { ReactQueryDevtools } from '@tanstack/react-query-devtools';
 import { ToastContainer } from 'react-toastify';
+// Fonts bundled from npm (no Google Fonts CDN): Inter 400–700, Poppins 500–700
+import '@fontsource/inter/400.css';
+import '@fontsource/inter/500.css';
+import '@fontsource/inter/600.css';
+import '@fontsource/inter/700.css';
+import '@fontsource/poppins/500.css';
+import '@fontsource/poppins/600.css';
+import '@fontsource/poppins/700.css';
 import App from './App';
 import { antdTheme } from './theme/antdTheme';
 import { queryClient } from './config/queryClient';
