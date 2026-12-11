@@ -61,3 +61,14 @@ export const deleteManualAdjustment = async (id: number): Promise<any> => {
   const response = await destroy(`/loan-management/manual-adjustments/${id}`);
   return extractPayload(response);
 };
+
+/** Preview (dryRun: true) or import the bank's GL × branch sheet. */
+export const importManualAdjustments = async (payload: {
+  adjDate: string;
+  cells: Array<{ mainCode: string; branchCode: string; value: number }>;
+  dryRun: boolean;
+  remarks?: string;
+}): Promise<any> => {
+  const response = await store('/loan-management/manual-adjustments/import', payload);
+  return extractPayload(response);
+};

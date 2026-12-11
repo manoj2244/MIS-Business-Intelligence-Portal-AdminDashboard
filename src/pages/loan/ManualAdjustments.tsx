@@ -15,7 +15,7 @@ import {
   message,
 } from 'antd';
 import type { ColumnsType } from 'antd/es/table';
-import { PlusOutlined, ReloadOutlined } from '@ant-design/icons';
+import { FileExcelOutlined, PlusOutlined, ReloadOutlined } from '@ant-design/icons';
 import {
   createManualAdjustment,
   deleteManualAdjustment,
@@ -23,6 +23,7 @@ import {
   updateManualAdjustment,
 } from '../../services/loanApi';
 import { getBranches } from '../../services/hierarchyApi';
+import ManualAdjustmentImport from './ManualAdjustmentImport';
 
 const { Text } = Typography;
 
@@ -75,6 +76,7 @@ export default function ManualAdjustments() {
   const [branchLoading, setBranchLoading] = useState(false);
   const [modalOpen, setModalOpen] = useState(false);
   const [editing, setEditing] = useState<AdjustmentRow | null>(null);
+  const [importOpen, setImportOpen] = useState(false);
   const [form] = Form.useForm();
 
   const fetchRows = async (
@@ -315,6 +317,9 @@ export default function ManualAdjustments() {
         <Button type="primary" icon={<PlusOutlined />} onClick={openCreate} disabled={!!setupError}>
           Add Manual Entry
         </Button>
+        <Button icon={<FileExcelOutlined />} onClick={() => setImportOpen(true)} disabled={!!setupError}>
+          Import Sheet
+        </Button>
         <Button icon={<ReloadOutlined />} onClick={() => void fetchRows({ page: 1 })}>
           Refresh
         </Button>
@@ -337,6 +342,15 @@ export default function ManualAdjustments() {
           void fetchRows({ page: next.current || 1, pageSize: next.pageSize || pagination.pageSize })
         }
         scroll={{ x: 1300 }}
+      />
+
+      <ManualAdjustmentImport
+        open={importOpen}
+        onClose={() => setImportOpen(false)}
+        onImported={() => {
+          setImportOpen(false);
+          void fetchRows({ page: 1 });
+        }}
       />
 
       <Modal
