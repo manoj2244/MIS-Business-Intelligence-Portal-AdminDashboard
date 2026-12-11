@@ -30,6 +30,7 @@ import {
 } from '@ant-design/icons';
 import { useCallback, useEffect, useMemo, useState } from 'react';
 import { useLocation } from 'react-router-dom';
+import SearchBox from '../../components/shared/SearchBox';
 import {
   createFinancialChild,
   createFinancialRoot,
@@ -545,15 +546,14 @@ export default function FinancialAccountMapping() {
             children: (
               <>
                 <Space style={{ marginBottom: 16 }} wrap>
-                  <Input.Search
-                    allowClear
+                  <SearchBox
                     placeholder="Search by MainCode or source account name"
                     onSearch={(value) => {
-                      const nextValue = value || '';
+                      const nextValue = value;
                       setMappingSearch(nextValue);
                       void fetchMappingData({ page: 1, pageSize: mappingPagination.pageSize, q: nextValue, mappingStatus: mappingStatusFilter, sourceStatus: sourceStatusFilter });
                     }}
-                    style={{ width: 'min(100%, 360px)' }}
+                    style={{ width: 'min(100%, 420px)' }}
                   />
                   <Select
                     value={mappingStatusFilter}

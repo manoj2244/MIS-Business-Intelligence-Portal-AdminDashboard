@@ -1,6 +1,6 @@
 import { BrowserRouter, Route, Routes } from 'react-router-dom';
 import { useEffect } from 'react';
-import Login from './pages/LoginDraft';
+import Login from './pages/AdminLogin';
 import LoginDraft from './pages/Login';
 import Dashboard from './pages/Dashboard';
 import { settingsApi } from './services/settingsApi';

@@ -3,11 +3,11 @@ import {
   Button,
   Card,
   Form,
-  Input,
   Modal,
   Select,
   Space,
   Table,
+  Tabs,
   Tag,
   Typography,
   message,
@@ -22,19 +22,28 @@ import {
   getLoanSegments,
   updateLoanSegment,
 } from '../../services/loanApi';
+import SearchBox from '../../components/shared/SearchBox';
+import ManualAdjustments from './ManualAdjustments';
 
 const { Title, Text } = Typography;
 
 const SEGMENT_OPTIONS = ['Micro Loan', 'Business Loan', 'Retail Loan', 'Others'];
 
 type LoanSegmentRow = {
-  id: number;
+  id: number | null;
   loanSegment: string | null;
   acType: string | null;
   acTypeDesc: string | null;
   mappedBy: string | null;
   mappedDate: string | null;
+  mapped?: boolean;
 };
+
+const MAPPING_STATUS_OPTIONS = [
+  { value: 'all', label: 'All AcTypes' },
+  { value: 'mapped', label: 'Mapped' },
+  { value: 'unmapped', label: 'Not mapped' },
+];
 
 export default function LoanManagement() {
   const [rows, setRows] = useState<LoanSegmentRow[]>([]);
@@ -43,6 +52,8 @@ export default function LoanManagement() {
   const [search, setSearch] = useState('');
   const [segmentFilter, setSegmentFilter] = useState<string | undefined>(undefined);
   const [acTypeFilter, setAcTypeFilter] = useState<string | undefined>(undefined);
+  const [mappingStatus, setMappingStatus] = useState('all');
+  const [activeTab, setActiveTab] = useState('mapping');
   const [pagination, setPagination] = useState({ current: 1, pageSize: 10, total: 0 });
   const [form] = Form.useForm();
   const [modalOpen, setModalOpen] = useState(false);
@@ -56,15 +67,17 @@ export default function LoanManagement() {
     q?: string;
     loanSegment?: string;
     acType?: string;
+    mappingStatus?: string;
   } = {}) => {
     setLoading(true);
     try {
       const response = await getLoanSegments({
         page: params.page || pagination.current,
         pageSize: params.pageSize || pagination.pageSize,
-        q: (params.q ?? '') || search.trim() || undefined,
+        q: (params.q !== undefined ? params.q : search.trim()) || undefined,
         loanSegment: params.loanSegment ?? segmentFilter,
         acType: params.acType ?? acTypeFilter,
+        mappingStatus: params.mappingStatus ?? mappingStatus,
       });
       setRows(Array.isArray(response?.items) ? response.items : []);
       setPagination({
@@ -108,6 +121,14 @@ export default function LoanManagement() {
     setModalOpen(true);
   };
 
+  // "Map" on a not-yet-mapped AcType: create form with the AcType filled in
+  const openMap = (row: LoanSegmentRow) => {
+    setEditing(null);
+    form.resetFields();
+    form.setFieldsValue({ acType: row.acType || undefined });
+    setModalOpen(true);
+  };
+
   const openEdit = (row: LoanSegmentRow) => {
     setEditing(row);
     form.setFieldsValue({
@@ -127,7 +148,7 @@ export default function LoanManagement() {
     try {
       setSaving(true);
       const values = await form.validateFields();
-      if (editing) {
+      if (editing?.id != null) {
         await updateLoanSegment(editing.id, values);
         message.success('Loan segment updated successfully');
       } else {
@@ -145,6 +166,7 @@ export default function LoanManagement() {
   };
 
   const handleDelete = async (row: LoanSegmentRow) => {
+    if (row.id == null) return;
     try {
       await deleteLoanSegment(row.id);
       message.success('Loan segment deleted successfully');
@@ -169,9 +191,12 @@ export default function LoanManagement() {
       dataIndex: 'loanSegment',
       key: 'loanSegment',
       width: 200,
-      render: (value) => (
-        <Tag color="blue">{value || '-'}</Tag>
-      ),
+      render: (value, row) =>
+        row.mapped === false ? (
+          <Tag color="orange">Not mapped</Tag>
+        ) : (
+          <Tag color="blue">{value || '-'}</Tag>
+        ),
     },
     {
       title: 'AcType',
@@ -209,7 +234,12 @@ export default function LoanManagement() {
       title: 'Actions',
       key: 'actions',
       width: 180,
-      render: (_value, row) => (
+      render: (_value, row) =>
+        row.mapped === false ? (
+          <Button size="small" type="primary" onClick={() => openMap(row)}>
+            Map
+          </Button>
+        ) : (
         <Space>
           <Button size="small" onClick={() => openEdit(row)}>Edit</Button>
           <Popconfirm
@@ -219,7 +249,7 @@ export default function LoanManagement() {
             <Button size="small" danger>Delete</Button>
           </Popconfirm>
         </Space>
-      ),
+        ),
     },
   ];
 
@@ -229,82 +259,112 @@ export default function LoanManagement() {
         <Title level={4} className="!mb-1" style={{ fontWeight: 600, color: '#1e3a8a' }}>
           Loan Management
         </Title>
-        <Text type="secondary">Maintain loan segment to AcType mapping for lending products.</Text>
+        <Text type="secondary">
+          Maintain loan segment to AcType mapping, and manual Loan Loss Provision / Derecognized AIR
+          figures.
+        </Text>
       </div>
 
-      <Card
-        className="pro-card-gradient"
-        extra={
-          <Space>
-            <Button type="primary" icon={<PlusOutlined />} onClick={openCreate}>
-              Add Loan Segment
-            </Button>
-            <Button icon={<ReloadOutlined />} onClick={() => void fetchSegments({ page: 1 })}>
-              Refresh
-            </Button>
-          </Space>
-        }
-      >
-        <Space style={{ marginBottom: 16 }} wrap>
-          <Input.Search
-            allowClear
-            placeholder="Search by segment, AcType, name, mapped by"
-            onSearch={(value) => {
-              setSearch(value || '');
-              void fetchSegments({ page: 1, q: value || '' });
-            }}
-            style={{ width: 'min(100%, 320px)' }}
-          />
-          <Select
-            allowClear
-            placeholder="Filter by segment"
-            style={{ width: 200 }}
-            value={segmentFilter}
-            onChange={(value) => {
-              setSegmentFilter(value);
-              void fetchSegments({ page: 1, loanSegment: value });
-            }}
-            options={SEGMENT_OPTIONS.map((segment) => ({ value: segment, label: segment }))}
-          />
-          <Select
-            allowClear
-            showSearch
-            loading={acTypeLoading}
-            placeholder="Filter by AcType"
-            style={{ width: 240 }}
-            value={acTypeFilter}
-            onChange={(value) => {
-              setAcTypeFilter(value);
-              void fetchSegments({ page: 1, acType: value });
-            }}
-            options={acTypeOptions}
-            filterOption={(input, option) =>
-              String(option?.label || '')
-                .toLowerCase()
-                .includes(input.toLowerCase())
-            }
-          />
-        </Space>
-        <Table
-          className="pro-table"
-          columns={columns}
-          dataSource={rows}
-          rowKey="id"
-          loading={loading}
-          pagination={{
-            current: pagination.current,
-            pageSize: pagination.pageSize,
-            total: pagination.total,
-            showSizeChanger: true,
-            pageSizeOptions: ['10', '20', '50', '100'],
-          }}
-          onChange={(nextPagination) =>
-            void fetchSegments({
-              page: nextPagination.current || 1,
-              pageSize: nextPagination.pageSize || pagination.pageSize,
-            })
+      <Card className="pro-card-gradient">
+        <Tabs
+          activeKey={activeTab}
+          onChange={setActiveTab}
+          tabBarExtraContent={
+            activeTab === 'mapping' ? (
+              <Space>
+                <Button type="primary" icon={<PlusOutlined />} onClick={openCreate}>
+                  Add Loan Segment
+                </Button>
+                <Button icon={<ReloadOutlined />} onClick={() => void fetchSegments({ page: 1 })}>
+                  Refresh
+                </Button>
+              </Space>
+            ) : null
           }
-          scroll={{ x: 1100 }}
+          items={[
+            {
+              key: 'mapping',
+              label: 'Segment Mapping',
+              children: (
+                <>
+            <Space style={{ marginBottom: 16 }} wrap>
+              <SearchBox
+                placeholder="Search by segment, AcType, name, mapped by"
+                onSearch={(value) => {
+                  setSearch(value);
+                  void fetchSegments({ page: 1, q: value });
+                }}
+                style={{ width: 'min(100%, 380px)' }}
+              />
+              <Select
+                allowClear
+                placeholder="Filter by segment"
+                style={{ width: 200 }}
+                value={segmentFilter}
+                onChange={(value) => {
+                  setSegmentFilter(value);
+                  void fetchSegments({ page: 1, loanSegment: value });
+                }}
+                options={SEGMENT_OPTIONS.map((segment) => ({ value: segment, label: segment }))}
+              />
+              <Select
+                style={{ width: 160 }}
+                value={mappingStatus}
+                onChange={(value) => {
+                  setMappingStatus(value);
+                  void fetchSegments({ page: 1, mappingStatus: value });
+                }}
+                options={MAPPING_STATUS_OPTIONS}
+              />
+              <Select
+                allowClear
+                showSearch
+                loading={acTypeLoading}
+                placeholder="Filter by AcType"
+                style={{ width: 240 }}
+                value={acTypeFilter}
+                onChange={(value) => {
+                  setAcTypeFilter(value);
+                  void fetchSegments({ page: 1, acType: value });
+                }}
+                options={acTypeOptions}
+                filterOption={(input, option) =>
+                  String(option?.label || '')
+                    .toLowerCase()
+                    .includes(input.toLowerCase())
+                }
+              />
+            </Space>
+            <Table
+              className="pro-table"
+              columns={columns}
+              dataSource={rows}
+              rowKey={(row) => (row.id != null ? String(row.id) : `unmapped-${row.acType}`)}
+              loading={loading}
+              pagination={{
+                current: pagination.current,
+                pageSize: pagination.pageSize,
+                total: pagination.total,
+                showSizeChanger: true,
+                pageSizeOptions: ['10', '20', '50', '100'],
+              }}
+              onChange={(nextPagination) =>
+                void fetchSegments({
+                  page: nextPagination.current || 1,
+                  pageSize: nextPagination.pageSize || pagination.pageSize,
+                })
+              }
+              scroll={{ x: 1100 }}
+            />
+                </>
+              ),
+            },
+            {
+              key: 'manual',
+              label: 'Manual Adjustments',
+              children: <ManualAdjustments />,
+            },
+          ]}
         />
       </Card>
 

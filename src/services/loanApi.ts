@@ -34,3 +34,30 @@ export const deleteLoanSegment = async (id: number): Promise<any> => {
   const response = await destroy(`/loan-management/segments/${id}`);
   return extractPayload(response);
 };
+
+// ─── Manual Loan Loss Provision / Derecognized AIR income ─────────────────────
+
+export const getManualAdjustments = async (params: Record<string, any> = {}): Promise<any> => {
+  const response = await fetch('/loan-management/manual-adjustments', params);
+  return (
+    extractPayload(response) || {
+      items: [],
+      pagination: { page: 1, pageSize: 20, total: 0, totalPages: 0 },
+    }
+  );
+};
+
+export const createManualAdjustment = async (payload: any): Promise<any> => {
+  const response = await store('/loan-management/manual-adjustments', payload);
+  return extractPayload(response);
+};
+
+export const updateManualAdjustment = async (id: number, payload: any): Promise<any> => {
+  const response = await patch(`/loan-management/manual-adjustments/${id}`, payload);
+  return extractPayload(response);
+};
+
+export const deleteManualAdjustment = async (id: number): Promise<any> => {
+  const response = await destroy(`/loan-management/manual-adjustments/${id}`);
+  return extractPayload(response);
+};
