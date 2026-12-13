@@ -29,7 +29,7 @@ import { readXlsx } from './xlsxReader';
 
 const { Text } = Typography;
 
-type Status = 'new' | 'update' | 'unchanged' | 'skipped';
+type Status = 'new' | 'update' | 'unchanged' | 'skipped' | 'removed';
 
 type PreviewRow = {
   branchCode: string;
@@ -46,6 +46,8 @@ type Preview = {
   adjDate: string;
   ftbDate: string | null;
   summary: Record<Status, number>;
+  replacing: { fiscalYearAfter: string; fiscalYearUntil: string; entries: number; dates: string[] };
+  saved: number;
   totals: Array<{ dataName: string; label: string; branches: number; amount: number }>;
   ignoredGls: Array<{ mainCode: string; reason: string }>;
   rows: PreviewRow[];
@@ -58,12 +60,31 @@ const STATUS: Record<Status, { label: string; color: string }> = {
   update: { label: 'Update', color: 'blue' },
   unchanged: { label: 'Unchanged', color: 'default' },
   skipped: { label: 'Skipped', color: 'orange' },
+  removed: { label: 'Removed', color: 'red' },
 };
 
 const TYPES = [
   { dataName: 'LLP_EXPENSE', label: 'Loan Loss Provision', color: 'volcano' },
   { dataName: 'DERECOG_AIR_INCOME', label: 'Derecognized AIR Income', color: 'green' },
 ];
+const TYPE_OF = Object.fromEntries(TYPES.map((t) => [t.dataName, t]));
+
+// The sheet's GLs (same mapping as the server): P&L legs are saved, balance-sheet legs only shown
+const GL_ROLE: Record<string, { dataName: string; saved: boolean }> = {
+  '9483012000001': { dataName: 'LLP_EXPENSE', saved: true }, // EXP. LOAN LOSS PROVISION
+  '9375010600001': { dataName: 'LLP_EXPENSE', saved: true }, // loan loss provision write-back
+  '9268010100001': { dataName: 'LLP_EXPENSE', saved: false }, // PROVISION FOR LOAN LOSS
+  '9269011000500': { dataName: 'DERECOG_AIR_INCOME', saved: true }, // INT SUS OF DERECOGNIZED LOANS
+  '9160011000500': { dataName: 'DERECOG_AIR_INCOME', saved: false }, // AIR OF DERECOGNIZED LOANS
+};
+
+type GlRow = {
+  mainCode: string;
+  name: string;
+  role: { dataName: string; saved: boolean } | null;
+  values: Map<string, number>;
+  total: number;
+};
 
 const num = (v: number | null | undefined) =>
   v == null ? '-' : Number(v).toLocaleString('en-IN', { minimumFractionDigits: 2, maximumFractionDigits: 2 });
@@ -89,6 +110,8 @@ export default function ManualAdjustmentImport({ open, onClose, onImported }: Pr
   const [pasteOpen, setPasteOpen] = useState(false);
   const [text, setText] = useState('');
   const [preview, setPreview] = useState<Preview | null>(null);
+  // The sheet the preview was made from (the GL rows shown in the sheet view)
+  const [previewSheet, setPreviewSheet] = useState<ParsedSheet | null>(null);
   const [view, setView] = useState<'sheet' | 'list'>('sheet');
   const [filter, setFilter] = useState<'all' | Status>('all');
   const [busy, setBusy] = useState<'preview' | 'import' | null>(null);
@@ -171,9 +194,13 @@ export default function ManualAdjustmentImport({ open, onClose, onImported }: Pr
       });
       if (dryRun) {
         setPreview(result);
+        setPreviewSheet(source.parsed);
         setFilter('all');
       } else {
-        message.success(`Imported: ${result.summary.new} new, ${result.summary.update} updated (as of ${result.adjDate})`);
+        message.success(
+          `Imported ${result.saved} entries as of ${result.adjDate}` +
+            (result.replacing.entries ? ` — replaced the ${result.replacing.entries} saved before` : ''),
+        );
         reset();
         onImported();
       }
@@ -185,56 +212,126 @@ export default function ManualAdjustmentImport({ open, onClose, onImported }: Pr
     }
   };
 
-  // ── Sheet view: same shape as the bank's Excel (type rows × branch columns) ──
-  const branches = useMemo(() => {
-    const m = new Map<string, string | null>();
-    (preview?.rows || []).forEach((r) => {
-      if (!m.has(r.branchCode) || (!m.get(r.branchCode) && r.branchName)) m.set(r.branchCode, r.branchName);
+  // ── Sheet view: the sheet's own GL rows (exact names and signs) × branch columns ──
+  const glRows = useMemo<GlRow[]>(() => {
+    if (!previewSheet) return [];
+    return previewSheet.gls.map((g) => {
+      const values = new Map<string, number>();
+      previewSheet.cells
+        .filter((c) => c.mainCode === g.mainCode)
+        .forEach((c) => values.set(c.branchCode, (values.get(c.branchCode) ?? 0) + c.value));
+      const total = [...values.values()].reduce((sum, v) => sum + v, 0);
+      return { mainCode: g.mainCode, name: g.name, role: GL_ROLE[g.mainCode] ?? null, values, total };
     });
-    return [...m.entries()].sort((a, b) => a[0].localeCompare(b[0]));
+  }, [previewSheet]);
+
+  // Preview rows by branch and type (what is saved)
+  const savedCells = useMemo(() => {
+    const m = new Map<string, PreviewRow>();
+    (preview?.rows || []).forEach((r) => m.set(`${r.branchCode}|${r.dataName}`, r));
+    return m;
   }, [preview]);
 
-  const sheetRows = useMemo(
-    () =>
-      TYPES.map((t) => {
-        const cells = new Map<string, PreviewRow>();
-        (preview?.rows || []).filter((r) => r.dataName === t.dataName).forEach((r) => cells.set(r.branchCode, r));
-        const total = [...cells.values()].filter((r) => r.status !== 'skipped').reduce((s, r) => s + r.amount, 0);
-        return { ...t, cells, total };
-      }),
-    [preview],
-  );
+  // Branch columns in the sheet's order, then any saved branch the sheet no longer has
+  const branches = useMemo(() => {
+    const names = new Map<string, string | null>();
+    (preview?.rows || []).forEach((r) => {
+      if (!names.get(r.branchCode)) names.set(r.branchCode, r.branchName);
+    });
+    const codes: string[] = [];
+    const seen = new Set<string>();
+    (previewSheet?.cells || []).forEach((c) => {
+      if (!seen.has(c.branchCode)) {
+        seen.add(c.branchCode);
+        codes.push(c.branchCode);
+      }
+    });
+    [...names.keys()].sort().forEach((c) => {
+      if (!seen.has(c)) {
+        seen.add(c);
+        codes.push(c);
+      }
+    });
+    return codes.map((c) => [c, names.get(c) ?? null] as [string, string | null]);
+  }, [preview, previewSheet]);
 
-  const sheetCell = (r: PreviewRow | undefined) => {
-    if (!r) return <Text type="secondary">-</Text>;
-    if (r.status === 'skipped') {
-      if (r.reason === 'Zero') return <Text type="secondary">-</Text>;
+  const sheetCell = (g: GlRow, code: string) => {
+    const value = g.values.get(code);
+    const r = g.role ? savedCells.get(`${code}|${g.role.dataName}`) : undefined;
+    // Balance-sheet leg / unknown GL: shown as in the sheet, not saved
+    if (!g.role || !g.role.saved) {
+      if (value === undefined) return <Text type="secondary">-</Text>;
       return (
-        <Tooltip title={`Not imported: ${r.reason}`}>
+        <Tooltip title="Balance-sheet side of the same journal: shown for reference, not saved">
+          <Text type="secondary">{num(value)}</Text>
+        </Tooltip>
+      );
+    }
+    if (value === undefined) {
+      if (r?.status === 'removed') {
+        return (
+          <Tooltip title={`Removed: not in the new sheet (saved now ${money(r.currentAmount)})`}>
+            <Text type="danger" delete>
+              {num(r.currentAmount)}
+            </Text>
+          </Tooltip>
+        );
+      }
+      return <Text type="secondary">-</Text>;
+    }
+    const label = TYPE_OF[g.role.dataName]?.label ?? g.role.dataName;
+    if (!r || r.status === 'skipped') {
+      return (
+        <Tooltip title={`Not imported: ${r?.reason || 'branch not in the preview'}`}>
           <Text type="secondary" delete>
-            {num(r.amount)}
+            {num(value)}
           </Text>
         </Tooltip>
       );
     }
     if (r.status === 'update') {
       return (
-        <Tooltip title={`Will update — saved now ${money(r.currentAmount)}`}>
-          <Text style={{ color: '#1677ff', fontWeight: 600 }}>{num(r.amount)}</Text>
+        <Tooltip title={`Saved as ${label} ${money(r.amount)} — saved now ${money(r.currentAmount)}`}>
+          <Text style={{ color: '#1677ff', fontWeight: 600 }}>{num(value)}</Text>
         </Tooltip>
       );
     }
-    if (r.status === 'unchanged') return <Text type="secondary">{num(r.amount)}</Text>;
-    return <Text>{num(r.amount)}</Text>;
+    return (
+      <Tooltip title={`Saved as ${label} ${money(r.amount)}${r.status === 'unchanged' ? ' (unchanged)' : ''}`}>
+        <Text type={r.status === 'unchanged' ? 'secondary' : undefined}>{num(value)}</Text>
+      </Tooltip>
+    );
   };
 
-  const sheetColumns: ColumnsType<(typeof sheetRows)[number]> = [
+  const sheetColumns: ColumnsType<GlRow> = [
     {
-      title: 'Type',
-      key: 'type',
+      title: 'GL (as in the sheet)',
+      key: 'gl',
       fixed: 'left',
-      width: 200,
-      render: (_v, r) => <Tag color={r.color}>{r.label}</Tag>,
+      width: 270,
+      render: (_v, g) => (
+        <div style={{ lineHeight: 1.3 }}>
+          <Text strong>{g.name || g.mainCode}</Text>
+          <br />
+          <Text type="secondary" style={{ fontSize: 12 }}>
+            {g.mainCode}
+          </Text>
+        </div>
+      ),
+    },
+    {
+      title: 'Imported as',
+      key: 'role',
+      fixed: 'left',
+      width: 190,
+      render: (_v, g) =>
+        g.role?.saved ? (
+          <Tag color={TYPE_OF[g.role.dataName]?.color}>{TYPE_OF[g.role.dataName]?.label}</Tag>
+        ) : (
+          <Text type="secondary" style={{ fontSize: 12 }}>
+            {g.role ? 'Balance-sheet side — not saved' : 'Not used'}
+          </Text>
+        ),
     },
     {
       title: 'Total',
@@ -242,7 +339,7 @@ export default function ManualAdjustmentImport({ open, onClose, onImported }: Pr
       fixed: 'left',
       width: 150,
       align: 'right',
-      render: (_v, r) => <Text strong>{num(r.total)}</Text>,
+      render: (_v, g) => <Text strong={!!g.role?.saved}>{num(g.total)}</Text>,
     },
     ...branches.map(([code, name]) => ({
       title: (
@@ -253,15 +350,13 @@ export default function ManualAdjustmentImport({ open, onClose, onImported }: Pr
       key: code,
       width: 128,
       align: 'right' as const,
-      render: (_v: unknown, r: (typeof sheetRows)[number]) => sheetCell(r.cells.get(code)),
+      render: (_v: unknown, g: GlRow) => sheetCell(g, code),
     })),
   ];
 
   // ── List view ──
   const listRows = preview
-    ? preview.rows
-        .filter((r) => filter === 'all' || r.status === filter)
-        .sort((x, y) => Number(x.reason === 'Zero') - Number(y.reason === 'Zero'))
+    ? preview.rows.filter((r) => filter === 'all' || r.status === filter)
     : [];
 
   const listColumns: ColumnsType<PreviewRow> = [
@@ -289,7 +384,11 @@ export default function ManualAdjustmentImport({ open, onClose, onImported }: Pr
       width: 170,
       align: 'right',
       render: (v: number, r) =>
-        r.status === 'skipped' ? <Text type="secondary">{money(v)}</Text> : <Text strong>{money(v)}</Text>,
+        r.status === 'skipped' || r.status === 'removed' ? (
+          <Text type="secondary">{money(v)}</Text>
+        ) : (
+          <Text strong>{money(v)}</Text>
+        ),
     },
     {
       title: 'Saved now',
@@ -321,25 +420,40 @@ export default function ManualAdjustmentImport({ open, onClose, onImported }: Pr
     if (!preview) return;
     const codes = branches.map(([c]) => c);
     const lines: Array<Array<string | number>> = [
-      ['Type', 'Total', ...codes.map((c) => `="${c}"`)],
-      ['Branch name', '', ...branches.map(([, n]) => n || '')],
+      ['MainCode', 'Name', 'Imported as', 'Total', ...codes.map((c) => `="${c}"`)],
+      ['', 'Branch name', '', '', ...branches.map(([, n]) => n || '')],
     ];
-    sheetRows.forEach((r) =>
+    // The sheet's GL rows, as uploaded
+    glRows.forEach((g) =>
       lines.push([
-        `${r.label} (to save)`,
-        Math.round(r.total * 100) / 100,
+        `="${g.mainCode}"`,
+        g.name,
+        g.role?.saved ? TYPE_OF[g.role.dataName]?.label ?? '' : g.role ? 'Balance-sheet side (not saved)' : 'Not used',
+        Math.round(g.total * 100) / 100,
+        ...codes.map((c) => g.values.get(c) ?? ''),
+      ]),
+    );
+    // What is saved per type, and each branch's status
+    TYPES.forEach((t) =>
+      lines.push([
+        '',
+        `${t.label} (to save)`,
+        '',
+        preview.totals.find((x) => x.dataName === t.dataName)?.amount ?? '',
         ...codes.map((c) => {
-          const cell = r.cells.get(c);
-          return cell && cell.status !== 'skipped' ? cell.amount : '';
+          const cell = savedCells.get(`${c}|${t.dataName}`);
+          return cell && cell.status !== 'skipped' && cell.status !== 'removed' ? cell.amount : '';
         }),
       ]),
     );
-    sheetRows.forEach((r) =>
+    TYPES.forEach((t) =>
       lines.push([
-        `${r.label} (status)`,
+        '',
+        `${t.label} (status)`,
+        '',
         '',
         ...codes.map((c) => {
-          const cell = r.cells.get(c);
+          const cell = savedCells.get(`${c}|${t.dataName}`);
           if (!cell) return '';
           return cell.reason ? `${STATUS[cell.status].label}: ${cell.reason}` : STATUS[cell.status].label;
         }),
@@ -354,7 +468,14 @@ export default function ManualAdjustmentImport({ open, onClose, onImported }: Pr
     URL.revokeObjectURL(url);
   };
 
-  const toSave = preview ? preview.summary.new + preview.summary.update : 0;
+  const toSave = preview ? preview.saved : 0;
+  // Something to write: new / changed amounts, entries to remove, or entries of other dates to replace
+  const changes = preview
+    ? preview.summary.new +
+      preview.summary.update +
+      preview.summary.removed +
+      preview.replacing.dates.filter((d) => d !== preview.adjDate).length
+    : 0;
   const parsed = source?.parsed;
 
   return (
@@ -383,10 +504,14 @@ export default function ManualAdjustmentImport({ open, onClose, onImported }: Pr
           type="primary"
           icon={<UploadOutlined />}
           loading={busy === 'import'}
-          disabled={!preview || !toSave || busy === 'preview'}
+          disabled={!preview || !changes || busy === 'preview'}
           onClick={() => void send(false)}
         >
-          {preview && toSave ? `Import ${toSave} entr${toSave === 1 ? 'y' : 'ies'}` : 'Import'}
+          {preview && changes
+            ? preview.replacing.entries
+              ? `Replace with ${toSave} entr${toSave === 1 ? 'y' : 'ies'}`
+              : `Import ${toSave} entr${toSave === 1 ? 'y' : 'ies'}`
+            : 'Import'}
         </Button>,
       ]}
     >
@@ -399,8 +524,11 @@ export default function ManualAdjustmentImport({ open, onClose, onImported }: Pr
           <>
             The <b>Exp. Loan Loss Provision</b> row becomes Loan Loss Provision and the <b>Int Sus of Derecognized
             Loans</b> row becomes Derecognized AIR Income, one entry per branch. The other two rows (Provision for Loan
-            Loss, AIR of Derecognized Loans) are the balance-sheet side and are left out. Branches whose figure is
-            already in the trial balance (e.g. 999) are skipped.
+            Loss, AIR of Derecognized Loans) are the balance-sheet side: the preview shows all four rows as in the
+            sheet, but only the first two are saved. Zero (-) figures are imported too. Loan Loss Provision figures
+            already in the trial balance are skipped. Derecognized AIR is taken from the sheet for every branch,
+            999 included, in place of the trial balance. Importing <b>replaces</b> every entry already saved
+            for that fiscal year: only the newest sheet is kept.
           </>
         }
       />
@@ -489,6 +617,22 @@ export default function ManualAdjustmentImport({ open, onClose, onImported }: Pr
 
       {preview ? (
         <div style={{ marginTop: 16 }}>
+          {preview.replacing.entries ? (
+            <Alert
+              type="warning"
+              showIcon
+              style={{ marginBottom: 10 }}
+              message={
+                <>
+                  Importing deletes the <b>{preview.replacing.entries}</b> entries saved for this fiscal year (as of{' '}
+                  {preview.replacing.dates.join(', ')}) and saves this sheet as of <b>{preview.adjDate}</b> instead.
+                  {preview.summary.removed
+                    ? ` ${preview.summary.removed} branch entr${preview.summary.removed === 1 ? 'y is' : 'ies are'} not in the new sheet and will be removed.`
+                    : ''}
+                </>
+              }
+            />
+          ) : null}
           <Space wrap style={{ marginBottom: 10 }}>
             {preview.totals.map((t) => (
               <Tag
@@ -502,6 +646,7 @@ export default function ManualAdjustmentImport({ open, onClose, onImported }: Pr
             <Text type="secondary" style={{ fontSize: 12 }}>
               {preview.summary.new} new · {preview.summary.update} update · {preview.summary.unchanged} unchanged ·{' '}
               {preview.summary.skipped} skipped
+              {preview.summary.removed ? ` · ${preview.summary.removed} removed` : ''}
               {preview.ftbDate ? ` · checked against the trial balance of ${preview.ftbDate}` : ''}
             </Text>
           </Space>
@@ -526,6 +671,9 @@ export default function ManualAdjustmentImport({ open, onClose, onImported }: Pr
                     { value: 'update', label: `Update ${preview.summary.update}` },
                     { value: 'unchanged', label: `Unchanged ${preview.summary.unchanged}` },
                     { value: 'skipped', label: `Skipped ${preview.summary.skipped}` },
+                    ...(preview.summary.removed
+                      ? [{ value: 'removed', label: `Removed ${preview.summary.removed}` }]
+                      : []),
                   ]}
                 />
               ) : (
@@ -535,6 +683,12 @@ export default function ManualAdjustmentImport({ open, onClose, onImported }: Pr
                   </Text>{' '}
                   = not imported (hover for why) · <span style={{ color: '#1677ff', fontWeight: 600 }}>blue</span> =
                   changes a saved entry
+                  {preview.summary.removed ? (
+                    <>
+                      {' '}
+                      · <Text type="danger">red</Text> = saved entry removed
+                    </>
+                  ) : null}
                 </Text>
               )}
             </Space>
@@ -549,10 +703,10 @@ export default function ManualAdjustmentImport({ open, onClose, onImported }: Pr
               className="pro-table"
               bordered
               columns={sheetColumns}
-              dataSource={sheetRows}
-              rowKey="dataName"
+              dataSource={glRows}
+              rowKey="mainCode"
               pagination={false}
-              scroll={{ x: 350 + branches.length * 128 }}
+              scroll={{ x: 610 + branches.length * 128 }}
             />
           ) : (
             <Table
