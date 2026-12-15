@@ -6,6 +6,7 @@ import { useEffect, useState } from 'react';
 import { settingsApi } from '../../services/settingsApi';
 import { useBankConfigStore } from '../../stores/bankConfigStore';
 import { MONEY_SCALE_OPTIONS } from '../../utils/moneyUtil';
+import AnalyticsSettingsCard from './AnalyticsSettings';
 
 const { Title, Text } = Typography;
 
@@ -97,7 +98,7 @@ export default function Settings() {
         <Title level={4} className="!mb-1" style={{ fontWeight: 600, color: '#1e3a8a' }}>
           Settings
         </Title>
-        <Text type="secondary">Manage bank identity and branding preferences.</Text>
+        <Text type="secondary">Manage bank identity, branding and analytics preferences.</Text>
       </div>
 
       <Card className="pro-card-gradient" title={<Space size={8}><BankOutlined />Bank Profile</Space>}>
@@ -175,6 +176,8 @@ export default function Settings() {
           </Space>
         </Form>
       </Card>
+
+      <AnalyticsSettingsCard />
     </div>
   );
 }

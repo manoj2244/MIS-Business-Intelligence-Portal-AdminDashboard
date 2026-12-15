@@ -526,8 +526,9 @@ export default function ManualAdjustmentImport({ open, onClose, onImported }: Pr
             Loans</b> row becomes Derecognized AIR Income, one entry per branch. The other two rows (Provision for Loan
             Loss, AIR of Derecognized Loans) are the balance-sheet side: the preview shows all four rows as in the
             sheet, but only the first two are saved. Zero (-) figures are imported too. Loan Loss Provision figures
-            already in the trial balance are skipped. Derecognized AIR is taken from the sheet for every branch,
-            999 included, in place of the trial balance. Importing <b>replaces</b> every entry already saved
+            already in the trial balance are skipped. Derecognized AIR is taken from the sheet in place of the
+            trial balance for every branch, 999 included, where the sheet figure is not zero; where it is zero the
+            branch keeps its trial-balance value. Importing <b>replaces</b> every entry already saved
             for that fiscal year: only the newest sheet is kept.
           </>
         }

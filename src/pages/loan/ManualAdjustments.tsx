@@ -280,7 +280,8 @@ export default function ManualAdjustments() {
           <>
             Enter the <b>year-to-date</b> amount as of the date. Each column of the statements uses the latest
             entry on or before its date in the same fiscal year. Loan Loss Provision is used only where the FTB has
-            none for that date; Derecognized AIR Income is added to interest income. Both show as
+            none for that date. Derecognized AIR Income replaces the branch&apos;s trial-balance figure only when the
+            entry is not zero; a zero entry keeps the trial-balance value, so nothing is counted twice. Both show as
             &quot;(manual entry)&quot; rows.
           </>
         }
