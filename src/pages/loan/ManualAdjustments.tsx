@@ -283,8 +283,9 @@ export default function ManualAdjustments() {
             none for that date; its balance-sheet side (Provision for Loan Loss) is added automatically as the same
             amount under Less: Impairment Allowances in Loans and Advances to Customers, so the balance sheet still
             balances. Derecognized AIR Income replaces the branch&apos;s trial-balance figure only when the
-            entry is not zero; a zero entry keeps the trial-balance value, so nothing is counted twice. Both show as
-            &quot;(manual entry)&quot; rows.
+            entry is not zero; a zero entry keeps the trial-balance value, so nothing is counted twice. It is deducted
+            from interest income (Less: Derecognized AIR Income), with the same amount under Less: Interest Suspense of
+            Derecognized Loans in Loans and Advances to Customers. Both show as &quot;(manual entry)&quot; rows.
           </>
         }
       />

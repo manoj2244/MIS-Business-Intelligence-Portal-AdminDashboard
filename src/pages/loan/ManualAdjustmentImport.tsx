@@ -268,7 +268,7 @@ export default function ManualAdjustmentImport({ open, onClose, onImported }: Pr
             g.role?.auto
               ? g.role.dataName === 'LLP_EXPENSE'
                 ? 'Balance-sheet side of the same journal: not stored separately. The balance sheet shows this same amount automatically, from the saved Loan Loss Provision, under Less: Impairment Allowances.'
-                : 'Balance-sheet side of the same journal: not stored separately. The balance sheet shows this same amount automatically under Loans and Advances to Customers, from the saved Derecognized AIR Income, with an equal Less: Interest Suspense.'
+                : 'Balance-sheet side of the same journal: not stored and not shown separately. Financial Analysis deducts the saved Derecognized AIR Income from interest income and shows the balance-sheet side only as Less: Interest Suspense of Derecognized Loans, for the same amount, under Loans and Advances to Customers.'
               : 'Balance-sheet side of the same journal: shown for reference, not saved'
           }
         >
@@ -549,7 +549,9 @@ export default function ManualAdjustmentImport({ open, onClose, onImported }: Pr
             in Loans and Advances to Customers. Zero (-) figures are imported too. Loan Loss Provision figures
             already in the trial balance are skipped. Derecognized AIR is taken from the sheet in place of the
             trial balance for every branch, 999 included, where the sheet figure is not zero; where it is zero the
-            branch keeps its trial-balance value. Importing <b>replaces</b> every entry already saved
+            branch keeps its trial-balance value. Financial Analysis deducts it from interest income (Less: Derecognized
+            AIR Income) and deducts the same amount under Less: Interest Suspense of Derecognized Loans in Loans and
+            Advances to Customers. Importing <b>replaces</b> every entry already saved
             for that fiscal year: only the newest sheet is kept.
           </>
         }
