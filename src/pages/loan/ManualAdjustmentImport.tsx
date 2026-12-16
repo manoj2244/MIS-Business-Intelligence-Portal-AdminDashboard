@@ -70,12 +70,13 @@ const TYPES = [
 const TYPE_OF = Object.fromEntries(TYPES.map((t) => [t.dataName, t]));
 
 // The sheet's GLs (same mapping as the server): P&L legs are saved, balance-sheet legs only shown
-const GL_ROLE: Record<string, { dataName: string; saved: boolean }> = {
+// `auto`: not stored, but Financial Analysis posts the same amount itself from the saved entry
+const GL_ROLE: Record<string, { dataName: string; saved: boolean; auto?: boolean }> = {
   '9483012000001': { dataName: 'LLP_EXPENSE', saved: true }, // EXP. LOAN LOSS PROVISION
   '9375010600001': { dataName: 'LLP_EXPENSE', saved: true }, // loan loss provision write-back
-  '9268010100001': { dataName: 'LLP_EXPENSE', saved: false }, // PROVISION FOR LOAN LOSS
+  '9268010100001': { dataName: 'LLP_EXPENSE', saved: false, auto: true }, // PROVISION FOR LOAN LOSS
   '9269011000500': { dataName: 'DERECOG_AIR_INCOME', saved: true }, // INT SUS OF DERECOGNIZED LOANS
-  '9160011000500': { dataName: 'DERECOG_AIR_INCOME', saved: false }, // AIR OF DERECOGNIZED LOANS
+  '9160011000500': { dataName: 'DERECOG_AIR_INCOME', saved: false, auto: true }, // AIR OF DERECOGNIZED LOANS
 };
 
 type GlRow = {
@@ -262,7 +263,15 @@ export default function ManualAdjustmentImport({ open, onClose, onImported }: Pr
     if (!g.role || !g.role.saved) {
       if (value === undefined) return <Text type="secondary">-</Text>;
       return (
-        <Tooltip title="Balance-sheet side of the same journal: shown for reference, not saved">
+        <Tooltip
+          title={
+            g.role?.auto
+              ? g.role.dataName === 'LLP_EXPENSE'
+                ? 'Balance-sheet side of the same journal: not stored separately. The balance sheet shows this same amount automatically, from the saved Loan Loss Provision, under Less: Impairment Allowances.'
+                : 'Balance-sheet side of the same journal: not stored separately. The balance sheet shows this same amount automatically under Loans and Advances to Customers, from the saved Derecognized AIR Income, with an equal Less: Interest Suspense.'
+              : 'Balance-sheet side of the same journal: shown for reference, not saved'
+          }
+        >
           <Text type="secondary">{num(value)}</Text>
         </Tooltip>
       );
@@ -329,7 +338,11 @@ export default function ManualAdjustmentImport({ open, onClose, onImported }: Pr
           <Tag color={TYPE_OF[g.role.dataName]?.color}>{TYPE_OF[g.role.dataName]?.label}</Tag>
         ) : (
           <Text type="secondary" style={{ fontSize: 12 }}>
-            {g.role ? 'Balance-sheet side — not saved' : 'Not used'}
+            {g.role?.auto
+              ? 'Balance-sheet side — added automatically'
+              : g.role
+                ? 'Balance-sheet side — not saved'
+                : 'Not used'}
           </Text>
         ),
     },
@@ -428,7 +441,13 @@ export default function ManualAdjustmentImport({ open, onClose, onImported }: Pr
       lines.push([
         `="${g.mainCode}"`,
         g.name,
-        g.role?.saved ? TYPE_OF[g.role.dataName]?.label ?? '' : g.role ? 'Balance-sheet side (not saved)' : 'Not used',
+        g.role?.saved
+          ? TYPE_OF[g.role.dataName]?.label ?? ''
+          : g.role?.auto
+            ? 'Balance-sheet side (added automatically)'
+            : g.role
+              ? 'Balance-sheet side (not saved)'
+              : 'Not used',
         Math.round(g.total * 100) / 100,
         ...codes.map((c) => g.values.get(c) ?? ''),
       ]),
@@ -525,7 +544,9 @@ export default function ManualAdjustmentImport({ open, onClose, onImported }: Pr
             The <b>Exp. Loan Loss Provision</b> row becomes Loan Loss Provision and the <b>Int Sus of Derecognized
             Loans</b> row becomes Derecognized AIR Income, one entry per branch. The other two rows (Provision for Loan
             Loss, AIR of Derecognized Loans) are the balance-sheet side: the preview shows all four rows as in the
-            sheet, but only the first two are saved. Zero (-) figures are imported too. Loan Loss Provision figures
+            sheet, but only the first two are saved. Financial Analysis books the Provision for Loan Loss side itself:
+            each Loan Loss Provision it uses is also deducted, for the same amount, under Less: Impairment Allowances
+            in Loans and Advances to Customers. Zero (-) figures are imported too. Loan Loss Provision figures
             already in the trial balance are skipped. Derecognized AIR is taken from the sheet in place of the
             trial balance for every branch, 999 included, where the sheet figure is not zero; where it is zero the
             branch keeps its trial-balance value. Importing <b>replaces</b> every entry already saved
