@@ -84,10 +84,10 @@ const CATALOG = [
           { key: 'asset_quality.chart.npl_ratio_trend',  label: 'Gross NPL Ratio Trend'                 },
           { key: 'asset_quality.chart.projected_npl',    label: 'Current vs Projected NPL'              },
           { key: 'asset_quality.chart.branch_hotspots',  label: 'Branch Hotspots'                       },
-          { key: 'asset_quality.chart.product_npl',      label: 'NPL by Product'                        },
+          { key: 'asset_quality.chart.nba_movement',     label: 'Non-Banking Assets (NBA) Movement'     },
           { key: 'asset_quality.chart.npa_accounts',     label: 'Non-Performing Accounts'               },
           { key: 'asset_quality.chart.write_off_trend',  label: 'Loan Write-offs Trend'                 },
-          { key: 'asset_quality.chart.vintage',          label: 'NPL by Year of Disbursement'           },
+          { key: 'asset_quality.chart.vintage',          label: 'NPL / Watchlist by Year of Disbursement' },
         ],
       },
       {
