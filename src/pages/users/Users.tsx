@@ -8,6 +8,7 @@ import {
   Form,
   Input,
   Modal,
+  Popconfirm,
   Row,
   Select,
   Space,
@@ -23,6 +24,7 @@ import {
   BankOutlined,
   CheckCircleOutlined,
   CloseCircleOutlined,
+  KeyOutlined,
   SearchOutlined,
   SwapOutlined,
   TeamOutlined,
@@ -30,6 +32,7 @@ import {
 } from '@ant-design/icons';
 import { rbacApi } from '../../services/rbacApi';
 import { getBranches, getRegions, getClusters } from '../../services/hierarchyApi';
+import type { Role } from '../../types';
 
 const { Text } = Typography;
 
@@ -83,6 +86,12 @@ export default function Users() {
   const [regionCodes, setRegionCodes] = useState<Set<string>>(new Set());
   const [clusterCodes, setClusterCodes] = useState<Set<string>>(new Set());
   const [branchCodes, setBranchCodes] = useState<Set<string>>(new Set());
+  const [roleForm] = Form.useForm<{ roleCode: string }>();
+  const [roleModalUser, setRoleModalUser] = useState<HrmsUser | null>(null);
+  const [roleSubmitting, setRoleSubmitting] = useState(false);
+  const [roleRemoving, setRoleRemoving] = useState(false);
+  const [roles, setRoles] = useState<Role[]>([]);
+  const [rolesLoading, setRolesLoading] = useState(false);
 
   useEffect(() => {
     void fetchUsers();
@@ -221,6 +230,63 @@ export default function Users() {
     }
   };
 
+  const openRoleModal = async (user: HrmsUser) => {
+    setRoleModalUser(user);
+    roleForm.setFieldsValue({ roleCode: user.roleCode || undefined });
+    if (roles.length > 0) return;
+    setRolesLoading(true);
+    try {
+      const data = await rbacApi.getRoles();
+      setRoles((Array.isArray(data) ? data : []).filter((r) => r.isActive !== false));
+    } catch (error) {
+      console.error('Failed to fetch roles:', error);
+      message.error('Failed to fetch roles');
+    } finally {
+      setRolesLoading(false);
+    }
+  };
+
+  const closeRoleModal = () => {
+    setRoleModalUser(null);
+    roleForm.resetFields();
+  };
+
+  const handleSaveRole = async () => {
+    if (!roleModalUser?.employeeId) return;
+    try {
+      const { roleCode } = await roleForm.validateFields();
+      setRoleSubmitting(true);
+      await rbacApi.assignRoleToUser(roleModalUser.employeeId, roleCode);
+      message.success(
+        `Role ${roleCode} assigned to ${roleModalUser.name || roleModalUser.employeeId}. They must log out and log in again.`,
+      );
+      closeRoleModal();
+      await fetchUsers();
+    } catch (error: any) {
+      if (error?.errorFields) return;
+      message.error(error?.response?.data?.message || 'Failed to assign role');
+    } finally {
+      setRoleSubmitting(false);
+    }
+  };
+
+  const handleRemoveRole = async () => {
+    if (!roleModalUser?.employeeId) return;
+    setRoleRemoving(true);
+    try {
+      await rbacApi.removeUserRole(roleModalUser.employeeId);
+      message.success(
+        `Role removed from ${roleModalUser.name || roleModalUser.employeeId}. They must log out and log in again.`,
+      );
+      closeRoleModal();
+      await fetchUsers();
+    } catch (error: any) {
+      message.error(error?.response?.data?.message || 'Failed to remove role');
+    } finally {
+      setRoleRemoving(false);
+    }
+  };
+
   const deriveHierarchyType = useCallback((code: string | null | undefined): string | null => {
     if (!code) return null;
     const c = code.trim();
@@ -281,8 +347,12 @@ export default function Users() {
       title: 'Role',
       key: 'role',
       width: 140,
-      render: (_value, row) =>
-        row.role ? <Tag color="geekblue">{row.role}</Tag> : <Tag color="default">No Role</Tag>,
+      render: (_value, row) => {
+        if (!row.role) return <Tag color="default">No Role</Tag>;
+        const code = (row.roleCode || '').toUpperCase();
+        const isAdmin = code === 'ADMIN' || code === 'SUPER_ADMIN';
+        return <Tag color={isAdmin ? 'red' : 'geekblue'}>{row.role}</Tag>;
+      },
     },
     {
       title: 'Hierarchy',
@@ -331,17 +401,22 @@ export default function Users() {
     {
       title: 'Action',
       key: 'action',
-      width: 140,
+      width: 240,
       fixed: 'right',
       render: (_value, row) => (
-        <Button
-          size="small"
-          type={row.branchCode ? 'default' : 'primary'}
-          icon={<SwapOutlined />}
-          onClick={() => openAssignModal(row)}
-        >
-          {row.branchCode ? 'Reassign' : 'Assign'}
-        </Button>
+        <Space size={6}>
+          <Button
+            size="small"
+            type={row.branchCode ? 'default' : 'primary'}
+            icon={<SwapOutlined />}
+            onClick={() => openAssignModal(row)}
+          >
+            {row.branchCode ? 'Reassign' : 'Assign'}
+          </Button>
+          <Button size="small" icon={<KeyOutlined />} onClick={() => void openRoleModal(row)}>
+            Role
+          </Button>
+        </Space>
       ),
     },
   ];
@@ -454,7 +529,7 @@ export default function Users() {
           rowClassName={(row) => (row.branchCode ? '' : 'user-mgmt-row-unassigned')}
           sticky
           pagination={{ pageSize: 20, showSizeChanger: true }}
-          scroll={{ x: 1540 }}
+          scroll={{ x: 1640 }}
           size="middle"
         />
       </Card>
@@ -494,6 +569,71 @@ export default function Users() {
               filterOption={false}
               options={branchSelectOptions}
               notFoundContent={branchLoading ? <Spin size="small" /> : 'No branch found'}
+            />
+          </Form.Item>
+        </Form>
+      </Modal>
+
+      <Modal
+        title="Assign Role"
+        open={Boolean(roleModalUser)}
+        onCancel={closeRoleModal}
+        onOk={handleSaveRole}
+        destroyOnClose
+        footer={[
+          <Popconfirm
+            key="remove"
+            title="Remove this user's role?"
+            description="They will lose role-based access (including admin) at their next login."
+            okText="Remove"
+            okButtonProps={{ danger: true }}
+            onConfirm={handleRemoveRole}
+            disabled={!roleModalUser?.roleCode}
+          >
+            <Button danger loading={roleRemoving} disabled={!roleModalUser?.roleCode || roleSubmitting}>
+              Remove Role
+            </Button>
+          </Popconfirm>,
+          <Button key="cancel" onClick={closeRoleModal}>
+            Cancel
+          </Button>,
+          <Button
+            key="save"
+            type="primary"
+            loading={roleSubmitting}
+            disabled={roleRemoving}
+            onClick={handleSaveRole}
+          >
+            Save Role
+          </Button>,
+        ]}
+      >
+        {roleModalUser && (
+          <Alert
+            type="info"
+            showIcon
+            style={{ marginBottom: 14 }}
+            message={`${roleModalUser.name || '-'} (${roleModalUser.employeeId})`}
+            description={`Current role: ${roleModalUser.roleName || roleModalUser.roleCode || roleModalUser.role || 'None'}`}
+          />
+        )}
+
+        <Form form={roleForm} layout="vertical">
+          <Form.Item
+            name="roleCode"
+            label="Role"
+            rules={[{ required: true, message: 'Please select a role' }]}
+            extra="ADMIN / SUPER_ADMIN give full access to this admin portal. The user must log out and log in again."
+          >
+            <Select
+              showSearch
+              placeholder="Select a role"
+              loading={rolesLoading}
+              optionFilterProp="label"
+              options={roles.map((r) => ({
+                value: r.roleCode,
+                label: `${r.roleName} (${r.roleCode})`,
+              }))}
             />
           </Form.Item>
         </Form>
